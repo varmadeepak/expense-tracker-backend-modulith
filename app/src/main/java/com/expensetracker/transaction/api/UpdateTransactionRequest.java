@@ -1,0 +1,22 @@
+package com.expensetracker.transaction.api;
+
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+/**
+ * Full replacement of the editable fields. Status changes are separate (M3 state machine).
+ */
+public record UpdateTransactionRequest(
+		@NotNull @Positive @Digits(integer = 15, fraction = 4) BigDecimal amount,
+		@NotNull @Pattern(regexp = "[A-Z]{3}", message = "must be a 3-letter ISO 4217 code") String currency,
+		@NotNull OffsetDateTime occurredAt,
+		@Size(max = 255) String merchant,
+		@NotNull PaymentMethod paymentMethod,
+		UUID categoryId) {
+}
