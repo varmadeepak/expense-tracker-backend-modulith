@@ -22,7 +22,7 @@ Build a low-friction personal expense app as a **modular monolith (modulith)**, 
 | Language / framework | Java 21, Spring Boot 3.x |
 | Build | Maven or Gradle (pick one, don't switch) |
 | Database | PostgreSQL |
-| Migrations | Flyway |
+| Schema management | `schema.sql` is the source of truth (runs on startup, `IF NOT EXISTS`); Hibernate `ddl-auto=validate` (checks entities match the tables) |
 | Module enforcement | Spring Modulith and/or ArchUnit |
 | Testing | JUnit 5, Testcontainers (real Postgres), MockMvc / RestAssured |
 | API docs | springdoc-openapi |
@@ -49,7 +49,6 @@ expense-app/
       reporting/         # read models and summaries
       auth/              # added after ledger (Phase 3)
       shared/            # tiny: error model, money type, ids. Keep it small.
-    src/main/resources/db/migration/
     src/test/java/...
 ```
 
@@ -60,7 +59,7 @@ expense-app/
 3. **No shared entity classes** between modules. Pass DTOs or IDs.
 4. Modules talk through public service interfaces or application events.
 5. `shared/` holds only primitives (money, error format, id types). If it grows business logic, something is wrong.
-6. Each module owns its own tables, with a table prefix or schema (`ledger_*`, `capture_*`).
+6. Each module owns its own tables. All tables use plain names in the `public` schema (e.g. `transactions`), grouped by owning module in `schema.sql`. Only the owning module touches them.
 
 ---
 
@@ -123,7 +122,7 @@ Reject any other transition with a clear error.
 Each milestone ends with something runnable and a test that proves it.
 
 ### M0: Project skeleton (1 weekend)
-- Repo, Spring Boot app, Postgres in Docker Compose, Flyway baseline migration
+- Repo, Spring Boot app, Postgres in Docker Compose
 - Module packages created (empty), Spring Modulith / ArchUnit test that **fails if a boundary is broken**
 - README with one-command local run
 - Health endpoint, consistent error response format
@@ -204,7 +203,7 @@ Each milestone ends with something runnable and a test that proves it.
 ## 8. Definition of done (every milestone)
 
 - [ ] Code merged with tests passing
-- [ ] Migration included (never edit an applied migration)
+- [ ] `schema.sql` updated for any table change (NOT NULL, CHECK, UNIQUE, indexes), and entity matches it
 - [ ] No raw sensitive data in logs
 - [ ] Boundary and isolation tests still green
 - [ ] README or ADR updated
@@ -215,7 +214,8 @@ Each milestone ends with something runnable and a test that proves it.
 ## 9. What NOT to do
 
 - Don't add Kafka, Redis or Go before Phase 4 or 5.
-- Don't use `ddl-auto=create` or `update`. Use Flyway only.
+- Don't let Hibernate create or change tables (`ddl-auto` stays `validate`). Table changes go in `schema.sql`.
+- Validate in two places: Bean Validation on request DTOs (clear 400s) and constraints in the database (last line of defence).
 - Don't trust a user ID from the client. Ever.
 - Don't use `double`, `float` or `String` for money.
 - Don't call an LLM from the core path.
@@ -228,12 +228,11 @@ Each milestone ends with something runnable and a test that proves it.
 
 1. [ ] Choose Maven or Gradle
 2. [ ] Create repo, Spring Boot skeleton, Docker Compose with Postgres
-3. [ ] Add Flyway and a baseline migration
-4. [ ] Create module packages and the boundary test
-5. [ ] Add `CurrentUser` interface and the dev-only implementation
-6. [ ] Write the `ledger_transaction` migration
-7. [ ] Write the first isolation test (it will fail until M1 is built)
-8. [ ] Write ADR 001: "Modulith first, extract later"
+3. [ ] Create module packages and the boundary test
+4. [ ] Add `CurrentUser` interface and the dev-only implementation
+5. [ ] Write the transaction JPA entity
+6. [ ] Write the first isolation test (it will fail until M1 is built)
+7. [ ] Write ADR 001: "Modulith first, extract later"
 
 ---
 

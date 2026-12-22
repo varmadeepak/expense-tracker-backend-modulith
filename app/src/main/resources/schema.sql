@@ -1,0 +1,53 @@
+-- =====================================================================
+-- Database schema: the single source of truth for all tables.
+--
+-- Runs on EVERY startup (spring.sql.init.mode=always), so every
+-- statement must be safe to re-run (IF NOT EXISTS).
+--
+-- IF NOT EXISTS never alters an existing table. To change a table
+-- locally: edit it here, then reset the DB (docker compose down -v)
+-- or apply an ALTER TABLE by hand.
+--
+-- All tables live in the default "public" schema with plain names.
+-- Tables are grouped below by the module that owns them; only that
+-- module may read or write them. No foreign keys across modules
+-- (user_id is a plain UUID).
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- Module: transaction
+-- ---------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS transactions (
+    id                UUID           PRIMARY KEY,
+    user_id           UUID           NOT NULL,
+    amount            NUMERIC(19, 4) NOT NULL,
+    currency          VARCHAR(3)     NOT NULL,
+    occurred_at       TIMESTAMPTZ    NOT NULL,
+    merchant          VARCHAR(255),
+    payment_method    VARCHAR(20)    NOT NULL,
+    capture_source    VARCHAR(30)    NOT NULL,
+    source_reference  VARCHAR(255),
+    idempotency_key   VARCHAR(100),               -- becomes NOT NULL in M2
+    status            VARCHAR(20)    NOT NULL,
+    category_id       UUID,                       -- FK to the categories table added in M3
+    created_at        TIMESTAMPTZ    NOT NULL,
+    updated_at        TIMESTAMPTZ    NOT NULL,
+
+    CONSTRAINT transactions_amount_positive
+        CHECK (amount > 0),
+    CONSTRAINT transactions_currency_iso
+        CHECK (currency ~ '^[A-Z]{3}$'),
+    CONSTRAINT transactions_payment_method_valid
+        CHECK (payment_method IN ('CARD', 'UPI', 'CASH', 'TRANSFER', 'UNKNOWN')),
+    CONSTRAINT transactions_capture_source_valid
+        CHECK (capture_source IN ('MANUAL', 'ANDROID_NOTIFICATION', 'SHARED_TEXT', 'SHARED_IMAGE', 'CSV')),
+    CONSTRAINT transactions_status_valid
+        CHECK (status IN ('PENDING', 'CONFIRMED', 'REVERSED', 'IGNORED')),
+    CONSTRAINT transactions_user_idempotency_key_uq
+        UNIQUE (user_id, idempotency_key)
+);
+
+-- Most queries are "my transactions in a date range".
+CREATE INDEX IF NOT EXISTS transactions_user_occurred_at_idx
+    ON transactions (user_id, occurred_at);

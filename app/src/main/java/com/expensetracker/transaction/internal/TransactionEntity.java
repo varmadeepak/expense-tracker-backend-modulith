@@ -1,0 +1,94 @@
+package com.expensetracker.transaction.internal;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
+
+import com.expensetracker.transaction.api.CaptureSource;
+import com.expensetracker.transaction.api.PaymentMethod;
+import com.expensetracker.transaction.api.TransactionStatus;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+/**
+ * A ledger transaction. Package-private: it never leaves the transaction module.
+ * <p>
+ * The service builds new entities with the builder and edits them with setters. Both are only
+ * reachable inside this package. Only the user-editable fields have setters, so id, userId, status,
+ * captureSource, sourceReference and idempotencyKey can't change after creation. The no-args
+ * constructor is only there for Hibernate.
+ */
+@Entity
+@Table(name = "transactions")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
+@Builder
+class TransactionEntity {
+
+	@Id
+	private UUID id;
+
+	@Column(nullable = false, updatable = false)
+	private UUID userId;
+
+	@Column(nullable = false, precision = 19, scale = 4)
+	@Setter
+	private BigDecimal amount;
+
+	@Column(nullable = false, length = 3)
+	@Setter
+	private String currency;
+
+	@Column(nullable = false)
+	@Setter
+	private OffsetDateTime occurredAt;
+
+	@Setter
+	private String merchant;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 20)
+	@Setter
+	private PaymentMethod paymentMethod;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 30)
+	private CaptureSource captureSource;
+
+	private String sourceReference;
+
+	/** Nullable until M2 (idempotent capture), matching schema.sql. */
+	@Column(length = 100)
+	private String idempotencyKey;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 20)
+	private TransactionStatus status;
+
+	@Setter
+	private UUID categoryId;
+
+	@CreationTimestamp
+	@Column(nullable = false, updatable = false)
+	private OffsetDateTime createdAt;
+
+	@UpdateTimestamp
+	@Column(nullable = false)
+	private OffsetDateTime updatedAt;
+
+}

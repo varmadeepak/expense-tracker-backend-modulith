@@ -8,10 +8,12 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import lombok.Builder;
 
 /**
  * Full replacement of the editable fields. Status changes are separate (M3 state machine).
  */
+@Builder
 public record UpdateTransactionRequest(
 		@NotNull @Positive @Digits(integer = 15, fraction = 4) BigDecimal amount,
 		@NotNull @Pattern(regexp = "[A-Z]{3}", message = "must be a 3-letter ISO 4217 code") String currency,
