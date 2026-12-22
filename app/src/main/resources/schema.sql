@@ -9,13 +9,12 @@
 -- or apply an ALTER TABLE by hand.
 --
 -- All tables live in the default "public" schema with plain names.
--- Tables are grouped below by the module that owns them; only that
--- module may read or write them. No foreign keys across modules
--- (user_id is a plain UUID).
+-- Tables are grouped below by feature. user_id is a plain UUID with no
+-- foreign key (users come later), which also eases a future split.
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
--- Module: transaction
+-- Transactions
 -- ---------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS transactions (
@@ -33,6 +32,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     category_id       UUID,                       -- FK to the categories table added in M3
     created_at        TIMESTAMPTZ    NOT NULL,
     updated_at        TIMESTAMPTZ    NOT NULL,
+    deleted_at        TIMESTAMPTZ,                -- soft delete: NULL = live, set = deleted by user
 
     CONSTRAINT transactions_amount_positive
         CHECK (amount > 0),
@@ -44,9 +44,14 @@ CREATE TABLE IF NOT EXISTS transactions (
         CHECK (capture_source IN ('MANUAL', 'ANDROID_NOTIFICATION', 'SHARED_TEXT', 'SHARED_IMAGE', 'CSV')),
     CONSTRAINT transactions_status_valid
         CHECK (status IN ('PENDING', 'CONFIRMED', 'REVERSED', 'IGNORED')),
-    CONSTRAINT transactions_user_idempotency_key_uq
-        UNIQUE (user_id, idempotency_key)
+    -- idempotency_key uniqueness is a partial index below, not a table constraint
 );
+
+-- One idempotency key per user among live rows. Deleted rows don't block reusing the key.
+-- (NULL keys are never equal in Postgres, so they don't conflict.)
+CREATE UNIQUE INDEX IF NOT EXISTS transactions_user_idempotency_key_uq
+    ON transactions (user_id, idempotency_key)
+    WHERE deleted_at IS NULL;
 
 -- Most queries are "my transactions in a date range".
 CREATE INDEX IF NOT EXISTS transactions_user_occurred_at_idx
