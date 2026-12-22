@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     CONSTRAINT transactions_capture_source_valid
         CHECK (capture_source IN ('MANUAL', 'ANDROID_NOTIFICATION', 'SHARED_TEXT', 'SHARED_IMAGE', 'CSV')),
     CONSTRAINT transactions_status_valid
-        CHECK (status IN ('PENDING', 'CONFIRMED', 'REVERSED', 'IGNORED')),
+        CHECK (status IN ('PENDING', 'CONFIRMED', 'REVERSED', 'IGNORED'))
     -- idempotency_key uniqueness is a partial index below, not a table constraint
 );
 

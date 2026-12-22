@@ -1,5 +1,6 @@
 package com.expensetracker.dto;
 
+import com.expensetracker.entity.CaptureSource;
 import com.expensetracker.entity.PaymentMethod;
 import com.expensetracker.entity.TransactionStatus;
 import java.math.BigDecimal;

@@ -21,6 +21,9 @@ public interface TransactionRepository extends Repository<TransactionEntity, UUI
 	/** Insert or update. Returns the saved instance (use it, not the argument). */
 	TransactionEntity save(TransactionEntity entity);
 
+	/** Save and write to the DB immediately, so generated values like updatedAt are set on the returned entity. */
+	TransactionEntity saveAndFlush(TransactionEntity entity);
+
 	/** SELECT ... WHERE id = ? AND user_id = ? AND deleted_at IS NULL */
 	Optional<TransactionEntity> findByIdAndUserIdAndDeletedAtIsNull(UUID id, UUID userId);
 

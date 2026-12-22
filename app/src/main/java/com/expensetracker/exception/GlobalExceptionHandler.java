@@ -2,17 +2,19 @@ package com.expensetracker.exception;
 
 import java.util.Comparator;
 import java.util.List;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * Maps exceptions to the shared ApiError format.
  * <p>
- * TODO (M1): not found (404), conflict (409).
+ * TODO (M2): conflict (409) for idempotency-key reuse with a different payload.
  */
 @RestControllerAdvice
 class GlobalExceptionHandler {
@@ -30,7 +32,13 @@ class GlobalExceptionHandler {
 				.map(fe -> new ApiError.FieldError(fe.getField(), fe.getDefaultMessage()))
 				.sorted(Comparator.comparing(ApiError.FieldError::field))
 				.toList();
-		return new ApiError("VALIDATION_FAILED", "Request validation failed", fieldErrors);
+		return new ApiError("VALIDATION_FAILED", ex.getMessage(), fieldErrors);
+	}
+
+	@ExceptionHandler(NotFoundException.class)
+	@ResponseStatus(HttpStatus.NOT_FOUND)
+	ApiError notFound(NotFoundException ex) {
+		return new ApiError("NOT_FOUND", ex.getMessage(), List.of());
 	}
 
 	/**
@@ -53,10 +61,14 @@ class GlobalExceptionHandler {
 		return new ApiError("VALIDATION_FAILED", ex.getMessage(), List.of());
 	}
 
-	@ExceptionHandler(UnsupportedOperationException.class)
-	@ResponseStatus(HttpStatus.NOT_IMPLEMENTED)
-	ApiError notImplemented(UnsupportedOperationException ex) {
-		return new ApiError("NOT_IMPLEMENTED", ex.getMessage(), List.of());
+	/**
+	 * A path or query value could not be converted, e.g. /api/transactions/abc (not a UUID) or from=yesterday.
+	 * The message names the parameter only, never Spring's internal text or the raw value.
+	 */
+	@ExceptionHandler(MethodArgumentTypeMismatchException.class)
+	@ResponseStatus(HttpStatus.BAD_REQUEST)
+	ApiError invalidParameter(MethodArgumentTypeMismatchException ex) {
+		return new ApiError("VALIDATION_FAILED", "Invalid value for '" + ex.getName() + "'", List.of());
 	}
 
 }
