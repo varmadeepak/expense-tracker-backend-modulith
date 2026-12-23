@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS transactions (
     payment_method    VARCHAR(20)    NOT NULL,
     capture_source    VARCHAR(30)    NOT NULL,
     source_reference  VARCHAR(255),
-    idempotency_key   VARCHAR(100),               -- becomes NOT NULL in M2
+    idempotency_key   VARCHAR(100)   NOT NULL,    -- client-chosen, unique per user among live rows (index below)
+    request_hash      VARCHAR(64)    NOT NULL,    -- SHA-256 of the create request, to tell a replay from a conflict
     status            VARCHAR(20)    NOT NULL,
     category_id       UUID,                       -- FK to the categories table added in M3
     created_at        TIMESTAMPTZ    NOT NULL,
@@ -48,7 +49,6 @@ CREATE TABLE IF NOT EXISTS transactions (
 );
 
 -- One idempotency key per user among live rows. Deleted rows don't block reusing the key.
--- (NULL keys are never equal in Postgres, so they don't conflict.)
 CREATE UNIQUE INDEX IF NOT EXISTS transactions_user_idempotency_key_uq
     ON transactions (user_id, idempotency_key)
     WHERE deleted_at IS NULL;

@@ -9,7 +9,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.math.BigDecimal;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,9 +44,15 @@ class TransactionApiTests {
 	static final String BASE_URL = "/api/transactions";
 	/** DevCurrentUser reads the caller from this header (dev profile only). */
 	static final String USER_HEADER = "X-Dev-User";
+	static final String IDEMPOTENCY_HEADER = "Idempotency-Key";
 
 	@Autowired
 	MockMvc mockMvc;
+
+	/** A brand-new idempotency key. Every "new" create in a test uses a different one. */
+	static String newKey() {
+		return UUID.randomUUID().toString();
+	}
 
 	/** A brand-new user id. Use it as the header value to act as that user. */
 	static String newUser() {
@@ -68,6 +81,7 @@ class TransactionApiTests {
 	String createTransactionAt(String user, String amount, String occurredAt) throws Exception {
 		String responseJson = mockMvc.perform(post(BASE_URL)
 				.header(USER_HEADER, user)
+				.header(IDEMPOTENCY_HEADER, newKey())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(transactionJson(amount, occurredAt)))
 			.andExpect(status().isCreated())
@@ -81,6 +95,7 @@ class TransactionApiTests {
 
 		String createdJson = mockMvc.perform(post(BASE_URL)
 			.header(USER_HEADER, userA)
+			.header(IDEMPOTENCY_HEADER, newKey())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(transactionJson("0.1")))
 		.andExpect(status().isCreated())
@@ -109,6 +124,7 @@ class TransactionApiTests {
 	String createTransaction(String user, String amount) throws Exception {
 		String responseJson = mockMvc.perform(post(BASE_URL)
 				.header(USER_HEADER, user)
+				.header(IDEMPOTENCY_HEADER, newKey())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(transactionJson(amount)))
 			.andExpect(status().isCreated())
@@ -220,6 +236,164 @@ class TransactionApiTests {
 		mockMvc.perform(get(BASE_URL).header(USER_HEADER, user)
 				.param("from", "2027-01-01T00:00:00Z").param("to", "2026-12-01T00:00:00Z"))
 			.andExpect(status().isBadRequest());
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// M2: idempotent create
+	// ---------------------------------------------------------------------------------------------
+
+	/** POST with an explicit key, returning the response so the test can check status and body. */
+	private org.springframework.test.web.servlet.ResultActions createWithKey(String user, String key, String body)
+			throws Exception {
+		return mockMvc.perform(post(BASE_URL)
+				.header(USER_HEADER, user)
+				.header(IDEMPOTENCY_HEADER, key)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body));
+	}
+
+	private String idOf(org.springframework.test.web.servlet.ResultActions result) throws Exception {
+		return JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$.id");
+	}
+
+	private int totalTransactions(String user) throws Exception {
+		String json = mockMvc.perform(get(BASE_URL).header(USER_HEADER, user)
+				.param("from", "2026-01-01T00:00:00Z").param("to", "2027-12-31T00:00:00Z"))
+			.andReturn().getResponse().getContentAsString();
+		return JsonPath.read(json, "$.totalItems");
+	}
+
+	@Test
+	void createWithoutIdempotencyKeyIsRejected() throws Exception {
+		mockMvc.perform(post(BASE_URL)
+				.header(USER_HEADER, newUser())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(transactionJson("1")))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.message").value("Missing required header 'Idempotency-Key'"));
+	}
+
+	@Test
+	void blankOrTooLongIdempotencyKeyIsRejected() throws Exception {
+		String user = newUser();
+		createWithKey(user, " ", transactionJson("1")).andExpect(status().isBadRequest());
+		createWithKey(user, "k".repeat(101), transactionJson("1")).andExpect(status().isBadRequest());
+		createWithKey(user, "k".repeat(100), transactionJson("1")).andExpect(status().isCreated());
+	}
+
+	@Test
+	void sameKeyAndSameRequestReturnsTheOriginal() throws Exception {
+		String user = newUser();
+		String key = newKey();
+
+		String first = idOf(createWithKey(user, key, transactionJson("1")).andExpect(status().isCreated()));
+		String second = idOf(createWithKey(user, key, transactionJson("1")).andExpect(status().isCreated()));
+
+		assertThat(second).isEqualTo(first);
+		assertThat(totalTransactions(user)).isEqualTo(1);
+	}
+
+	@Test
+	void equivalentRequestIsStillAReplay() throws Exception {
+		String user = newUser();
+		String key = newKey();
+
+		String first = idOf(createWithKey(user, key, transactionJson("0.1", "2026-12-20T10:00:00+05:30")));
+		// 0.10 is the same amount as 0.1, and 04:30Z is the same instant as 10:00+05:30
+		String second = idOf(createWithKey(user, key, transactionJson("0.10", "2026-12-20T04:30:00Z"))
+				.andExpect(status().isCreated()));
+
+		assertThat(second).isEqualTo(first);
+	}
+
+	@Test
+	void sameKeyWithADifferentRequestIsAConflict() throws Exception {
+		String user = newUser();
+		String key = newKey();
+		createWithKey(user, key, transactionJson("1")).andExpect(status().isCreated());
+
+		createWithKey(user, key, transactionJson("2"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+		assertThat(totalTransactions(user)).isEqualTo(1);
+	}
+
+	@Test
+	void replayStillWorksAfterTheTransactionWasEdited() throws Exception {
+		String user = newUser();
+		String key = newKey();
+		String id = idOf(createWithKey(user, key, transactionJson("1")));
+
+		// The user edits the amount afterwards...
+		mockMvc.perform(put(BASE_URL + "/{id}", id)
+				.header(USER_HEADER, user)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(transactionJson("999")))
+			.andExpect(status().isOk());
+
+		// ...a retry of the ORIGINAL request is still a replay, not a conflict (the hash is of what was sent).
+		assertThat(idOf(createWithKey(user, key, transactionJson("1")).andExpect(status().isCreated()))).isEqualTo(id);
+	}
+
+	@Test
+	void keysAreScopedPerUser() throws Exception {
+		String key = newKey();
+		String userA = newUser();
+		String userB = newUser();
+
+		String idA = idOf(createWithKey(userA, key, transactionJson("1")));
+		String idB = idOf(createWithKey(userB, key, transactionJson("1")));
+
+		assertThat(idB).isNotEqualTo(idA);
+	}
+
+	@Test
+	void keyCanBeReusedAfterTheTransactionWasDeleted() throws Exception {
+		String user = newUser();
+		String key = newKey();
+		String first = idOf(createWithKey(user, key, transactionJson("1")));
+		mockMvc.perform(delete(BASE_URL + "/{id}", first).header(USER_HEADER, user)).andExpect(status().isNoContent());
+
+		// ADR 002: the unique index only covers live rows, so the key is free again and a new row is created.
+		String second = idOf(createWithKey(user, key, transactionJson("1")).andExpect(status().isCreated()));
+
+		assertThat(second).isNotEqualTo(first);
+	}
+
+	/** The M2 "done when": 20 identical requests at the same time leave exactly one row. */
+	@Test
+	void twentyParallelIdenticalRequestsCreateExactlyOneTransaction() throws Exception {
+		String user = newUser();
+		String key = newKey();
+		String body = transactionJson("42");
+		int requests = 20;
+
+		ExecutorService pool = Executors.newFixedThreadPool(requests);
+		CountDownLatch ready = new CountDownLatch(requests);
+		CountDownLatch go = new CountDownLatch(1);
+		try {
+			List<Future<String>> results = new java.util.ArrayList<>();
+			for (int i = 0; i < requests; i++) {
+				results.add(pool.submit(() -> {
+					ready.countDown();
+					go.await(); // all threads start together
+					return idOf(createWithKey(user, key, body).andExpect(status().isCreated()));
+				}));
+			}
+			ready.await();
+			go.countDown();
+
+			Set<String> ids = new HashSet<>();
+			for (Future<String> result : results) {
+				ids.add(result.get()); // rethrows if any request failed
+			}
+
+			assertThat(ids).hasSize(1);
+			assertThat(totalTransactions(user)).isEqualTo(1);
+		}
+		finally {
+			pool.shutdownNow();
+		}
 	}
 
 }

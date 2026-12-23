@@ -3,6 +3,7 @@ package com.expensetracker.service;
 import com.expensetracker.entity.CaptureSource;
 import com.expensetracker.entity.TransactionEntity;
 import com.expensetracker.entity.TransactionStatus;
+import com.expensetracker.exception.ConflictException;
 import com.expensetracker.exception.ValidationFailedException;
 import com.expensetracker.repository.TransactionRepository;
 import com.expensetracker.security.CurrentUser;
@@ -14,8 +15,10 @@ import com.expensetracker.dto.CreateTransactionRequest;
 import com.expensetracker.dto.TransactionDto;
 import com.expensetracker.dto.UpdateTransactionRequest;
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -33,14 +36,36 @@ class TransactionServiceImpl implements TransactionService {
 	/** Upper bound for list page size, so one request can't pull an unbounded number of rows. */
 	static final int MAX_PAGE_SIZE = 100;
 
+	/** Matches the idempotency_key column (VARCHAR(100)). */
+	static final int MAX_IDEMPOTENCY_KEY_LENGTH = 100;
+
 	private final CurrentUser currentUser;
 	private final TransactionRepository transactionRepository;
 
+	/**
+	 * Deliberately NOT @Transactional. If two requests race with the same key, the loser's insert hits the
+	 * unique index and its transaction is aborted by Postgres. Here save runs in its own short transaction,
+	 * so we can catch the failure and then look up the winner's row in a fresh transaction.
+	 */
 	@Override
-	public TransactionDto create(CreateTransactionRequest request) {
+	public TransactionDto create(CreateTransactionRequest request, String idempotencyKey) {
+		if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+			throw new ValidationFailedException(
+					"'Idempotency-Key' must be 1 to " + MAX_IDEMPOTENCY_KEY_LENGTH + " characters");
+		}
+		UUID userId = currentUser.currentUserId().value();
+		String requestHash = CreateRequestHasher.hash(request);
+
+		// Fast path: the key was already used (a retry).
+		Optional<TransactionEntity> existing = transactionRepository
+				.findByUserIdAndIdempotencyKeyAndDeletedAtIsNull(userId, idempotencyKey);
+		if (existing.isPresent()) {
+			return replayOrConflict(existing.get(), requestHash);
+		}
+
 		TransactionEntity transactionEntity = TransactionEntity.builder()
 		.id(UUID.randomUUID())
-		.userId(currentUser.currentUserId().value())
+		.userId(userId)
 		.captureSource(CaptureSource.MANUAL)
 		.amount(request.amount())
 		.currency(request.currency())
@@ -49,9 +74,28 @@ class TransactionServiceImpl implements TransactionService {
 		.occurredAt(request.occurredAt())
 		.status(TransactionStatus.PENDING)
 		.paymentMethod(request.paymentMethod())
+		.idempotencyKey(idempotencyKey)
+		.requestHash(requestHash)
 		.build();
-		
-		return toDto(transactionRepository.save(transactionEntity));
+
+		try {
+			return toDto(transactionRepository.saveAndFlush(transactionEntity));
+		}
+		catch (DataIntegrityViolationException e) {
+			// Another request with the same key won the race (the unique index rejected ours).
+			// If there is no such row, it was some other constraint: rethrow the original error.
+			return transactionRepository.findByUserIdAndIdempotencyKeyAndDeletedAtIsNull(userId, idempotencyKey)
+					.map(winner -> replayOrConflict(winner, requestHash))
+					.orElseThrow(() -> e);
+		}
+	}
+
+	/** Same request as the original: return it. A different request under the same key: conflict. */
+	private TransactionDto replayOrConflict(TransactionEntity original, String requestHash) {
+		if (!original.getRequestHash().equals(requestHash)) {
+			throw new ConflictException("Idempotency-Key was already used with a different request");
+		}
+		return toDto(original);
 	}
 
 	@Override

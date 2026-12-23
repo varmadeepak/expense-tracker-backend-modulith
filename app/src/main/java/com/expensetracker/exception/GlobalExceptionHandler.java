@@ -6,6 +6,7 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -14,7 +15,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 /**
  * Maps exceptions to the shared ApiError format.
  * <p>
- * TODO (M2): conflict (409) for idempotency-key reuse with a different payload.
+ * Each handler is chosen by the type of the exception thrown; the method names don't matter.
  */
 @RestControllerAdvice
 class GlobalExceptionHandler {
@@ -69,6 +70,20 @@ class GlobalExceptionHandler {
 	@ResponseStatus(HttpStatus.BAD_REQUEST)
 	ApiError invalidParameter(MethodArgumentTypeMismatchException ex) {
 		return new ApiError("VALIDATION_FAILED", "Invalid value for '" + ex.getName() + "'", List.of());
+	}
+
+	/** A required header is missing, e.g. Idempotency-Key on create. */
+	@ExceptionHandler(MissingRequestHeaderException.class)
+	@ResponseStatus(HttpStatus.BAD_REQUEST)
+	ApiError missingHeader(MissingRequestHeaderException ex) {
+		return new ApiError("VALIDATION_FAILED", "Missing required header '" + ex.getHeaderName() + "'", List.of());
+	}
+
+	/** The request conflicts with existing data, e.g. an Idempotency-Key reused with a different request. */
+	@ExceptionHandler(ConflictException.class)
+	@ResponseStatus(HttpStatus.CONFLICT)
+	ApiError conflict(ConflictException ex) {
+		return new ApiError("IDEMPOTENCY_KEY_REUSED", ex.getMessage(), List.of());
 	}
 
 }

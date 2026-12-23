@@ -27,6 +27,9 @@ public interface TransactionRepository extends Repository<TransactionEntity, UUI
 	/** SELECT ... WHERE id = ? AND user_id = ? AND deleted_at IS NULL */
 	Optional<TransactionEntity> findByIdAndUserIdAndDeletedAtIsNull(UUID id, UUID userId);
 
+	/** SELECT ... WHERE user_id = ? AND idempotency_key = ? AND deleted_at IS NULL (matches the partial unique index) */
+	Optional<TransactionEntity> findByUserIdAndIdempotencyKeyAndDeletedAtIsNull(UUID userId, String idempotencyKey);
+
 	/**
 	 * A user's transactions with from <= occurredAt < to (half-open range), one page at a time.
 	 * <p>

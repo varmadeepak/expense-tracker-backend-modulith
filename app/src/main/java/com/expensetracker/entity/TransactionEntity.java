@@ -68,9 +68,13 @@ public class TransactionEntity {
 
 	private String sourceReference;
 
-	/** Nullable until M2 (idempotent capture), matching schema.sql. */
-	@Column(length = 100)
+	/** Chosen by the client (Idempotency-Key header). Unique per user among live rows. Fixed at creation. */
+	@Column(nullable = false, updatable = false, length = 100)
 	private String idempotencyKey;
+
+	/** SHA-256 hex of the create request. Fixed at creation, so later edits don't change what counts as a replay. */
+	@Column(nullable = false, updatable = false, length = 64)
+	private String requestHash;
 
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 20)

@@ -15,7 +15,13 @@ import java.util.UUID;
  */
 public interface TransactionService {
 
-	TransactionDto create(CreateTransactionRequest request);
+	/**
+	 * Creates a transaction, idempotently: the same key with the same request returns the original
+	 * transaction without creating a new one; the same key with a different request is a conflict.
+	 *
+	 * @param idempotencyKey client-chosen, 1 to 100 characters, scoped to the current user
+	 */
+	TransactionDto create(CreateTransactionRequest request, String idempotencyKey);
 
 	TransactionDto get(UUID id);
 
