@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -77,6 +78,13 @@ class GlobalExceptionHandler {
 	@ResponseStatus(HttpStatus.BAD_REQUEST)
 	ApiError missingHeader(MissingRequestHeaderException ex) {
 		return new ApiError("VALIDATION_FAILED", "Missing required header '" + ex.getHeaderName() + "'", List.of());
+	}
+
+	/** A required query parameter is missing, e.g. month on a report. */
+	@ExceptionHandler(MissingServletRequestParameterException.class)
+	@ResponseStatus(HttpStatus.BAD_REQUEST)
+	ApiError missingParameter(MissingServletRequestParameterException ex) {
+		return new ApiError("VALIDATION_FAILED", "Missing required parameter '" + ex.getParameterName() + "'", List.of());
 	}
 
 	/** The request conflicts with existing data, e.g. an Idempotency-Key reused with a different request. The exception carries its own code. */

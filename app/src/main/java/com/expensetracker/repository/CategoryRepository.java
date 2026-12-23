@@ -21,6 +21,9 @@ public interface CategoryRepository extends Repository<CategoryEntity, UUID> {
 	/** The user's live categories, by name. */
 	List<CategoryEntity> findByUserIdAndDeletedAtIsNullOrderByNameAsc(UUID userId);
 
+	/** All the user's categories, deleted ones included (a transaction keeps its category after it is deleted). */
+	List<CategoryEntity> findByUserId(UUID userId);
+
 	/** True if the user has EVER had a category, deleted ones included (decides whether to seed defaults). */
 	boolean existsByUserId(UUID userId);
 
