@@ -76,8 +76,10 @@ public class TransactionEntity {
 	@Column(nullable = false, updatable = false, length = 64)
 	private String requestHash;
 
+	/** Changed only by the status endpoint, after TransactionStatus.canMoveTo says the move is allowed. */
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 20)
+	@Setter
 	private TransactionStatus status;
 
 	@Setter

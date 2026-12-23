@@ -5,16 +5,19 @@ import com.expensetracker.entity.TransactionEntity;
 import com.expensetracker.entity.TransactionStatus;
 import com.expensetracker.exception.ConflictException;
 import com.expensetracker.exception.ValidationFailedException;
+import com.expensetracker.repository.CategoryRepository;
 import com.expensetracker.repository.TransactionRepository;
 import com.expensetracker.security.CurrentUser;
 
 import org.springframework.transaction.annotation.Transactional;
 
 import com.expensetracker.dto.PageResponse;
+import com.expensetracker.dto.ChangeStatusRequest;
 import com.expensetracker.dto.CreateTransactionRequest;
 import com.expensetracker.dto.TransactionDto;
 import com.expensetracker.dto.UpdateTransactionRequest;
 import java.time.OffsetDateTime;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +44,7 @@ class TransactionServiceImpl implements TransactionService {
 
 	private final CurrentUser currentUser;
 	private final TransactionRepository transactionRepository;
+	private final CategoryRepository categoryRepository;
 
 	/**
 	 * Deliberately NOT @Transactional. If two requests race with the same key, the loser's insert hits the
@@ -62,6 +66,8 @@ class TransactionServiceImpl implements TransactionService {
 		if (existing.isPresent()) {
 			return replayOrConflict(existing.get(), requestHash);
 		}
+
+		requireOwnCategory(userId, request.categoryId());
 
 		TransactionEntity transactionEntity = TransactionEntity.builder()
 		.id(UUID.randomUUID())
@@ -93,7 +99,7 @@ class TransactionServiceImpl implements TransactionService {
 	/** Same request as the original: return it. A different request under the same key: conflict. */
 	private TransactionDto replayOrConflict(TransactionEntity original, String requestHash) {
 		if (!original.getRequestHash().equals(requestHash)) {
-			throw new ConflictException("Idempotency-Key was already used with a different request");
+			throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was already used with a different request");
 		}
 		return toDto(original);
 	}
@@ -114,9 +120,24 @@ class TransactionServiceImpl implements TransactionService {
 	@Transactional
 	public TransactionDto update(UUID id, UpdateTransactionRequest request) {
 		TransactionEntity transactionEntity = findOwnedOrThrow(id);
+		// Only check the category when it changes: a transaction may keep a category that was deleted later.
+		if (!Objects.equals(request.categoryId(), transactionEntity.getCategoryId())) {
+			requireOwnCategory(currentUser.currentUserId().value(), request.categoryId());
+		}
 		applyUpdate(transactionEntity, request);
 		// saveAndFlush so the DB-generated updatedAt is set before we build the response
 		return toDto(transactionRepository.saveAndFlush(transactionEntity));
+	}
+
+	/**
+	 * A category on a transaction must be one of the caller's live categories. Missing, deleted and someone
+	 * else's all give the same error, so a caller can't probe which ids exist. Null means "no category".
+	 */
+	private void requireOwnCategory(UUID userId, UUID categoryId) {
+		if (categoryId != null
+				&& categoryRepository.findByIdAndUserIdAndDeletedAtIsNull(categoryId, userId).isEmpty()) {
+			throw new ValidationFailedException("Category not found");
+		}
 	}
 
 	/** Copies the editable fields from the request. Never touches id, userId, status, captureSource or deletedAt. */
@@ -179,6 +200,18 @@ class TransactionServiceImpl implements TransactionService {
 			.totalItems(result.getTotalElements())
 			.totalPages(result.getTotalPages())
 			.build();
+	}
+
+	@Override
+	@Transactional
+	public TransactionDto updateStatus(UUID id, ChangeStatusRequest request) {
+		TransactionEntity transactionEntity = findOwnedOrThrow(id);
+
+		if (!transactionEntity.getStatus().canMoveTo(request.status())) {
+			throw new ConflictException("ILLEGAL_STATUS_TRANSITION", "Cannot change status from " + transactionEntity.getStatus() + " to " + request.status());
+		}
+		transactionEntity.setStatus(request.status());
+		return toDto(transactionRepository.saveAndFlush(transactionEntity));
 	}
 
 }

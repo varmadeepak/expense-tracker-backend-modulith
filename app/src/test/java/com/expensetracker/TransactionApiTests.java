@@ -396,4 +396,177 @@ class TransactionApiTests {
 		}
 	}
 
+	// ---------------------------------------------------------------------------------------------
+	// M3: status state machine (reference tests; add the rest of the legal/illegal paths)
+	// ---------------------------------------------------------------------------------------------
+
+	/** PUT /{id}/status as the given user. */
+	private org.springframework.test.web.servlet.ResultActions changeStatus(String user, String id, String status)
+			throws Exception {
+		return mockMvc.perform(put(BASE_URL + "/{id}/status", id)
+				.header(USER_HEADER, user)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"status\": \"" + status + "\"}"));
+	}
+
+	@Test
+	void legalStatusChangeIsApplied() throws Exception {
+		String user = newUser();
+		String id = createTransaction(user, "10");
+
+		changeStatus(user, id, "CONFIRMED")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+		// and it is really stored
+		assertThat((String) JsonPath.read(getTransactionJson(user, id), "$.status")).isEqualTo("CONFIRMED");
+	}
+
+	@Test
+	void illegalStatusChangeIsRejectedAndNothingChanges() throws Exception {
+		String user = newUser();
+		String id = createTransaction(user, "10");
+		changeStatus(user, id, "REVERSED").andExpect(status().isOk()); // PENDING -> REVERSED is legal
+
+		// REVERSED is final
+		changeStatus(user, id, "CONFIRMED")
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("ILLEGAL_STATUS_TRANSITION"))
+			.andExpect(jsonPath("$.message").value("Cannot change status from REVERSED to CONFIRMED"));
+
+		assertThat((String) JsonPath.read(getTransactionJson(user, id), "$.status")).isEqualTo("REVERSED");
+	}
+
+	@Test
+	void otherUserCannotChangeMyStatus() throws Exception {
+		String owner = newUser();
+		String id = createTransaction(owner, "10");
+
+		changeStatus(newUser(), id, "CONFIRMED").andExpect(status().isNotFound());
+
+		assertThat((String) JsonPath.read(getTransactionJson(owner, id), "$.status")).isEqualTo("PENDING");
+	}
+
+	@Test
+	void missingOrUnknownStatusIsABadRequest() throws Exception {
+		String user = newUser();
+		String id = createTransaction(user, "10");
+
+		mockMvc.perform(put(BASE_URL + "/{id}/status", id).header(USER_HEADER, user)
+				.contentType(MediaType.APPLICATION_JSON).content("{}"))
+			.andExpect(status().isBadRequest());
+		changeStatus(user, id, "NOT_A_STATUS").andExpect(status().isBadRequest());
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// M3: status state machine
+	// ---------------------------------------------------------------------------------------------
+
+	/**
+	 * Creates a transaction for the user and moves it to {@code start} through legal steps, so a test can
+	 * begin from any status. (A new transaction is PENDING; the others are one legal step away.)
+	 */
+	String transactionInStatus(String user, String start) throws Exception {
+		String id = createTransaction(user, "10");
+		if (!start.equals("PENDING")) {
+			changeStatus(user, id, start).andExpect(status().isOk());
+		}
+		return id;
+	}
+
+	/** Reads the transaction's current status through the API. */
+	private String statusOf(String user, String id) throws Exception {
+		return JsonPath.read(getTransactionJson(user, id), "$.status");
+	}
+
+	/** Every legal move except PENDING->CONFIRMED and PENDING->REVERSED, which are covered above. */
+	@Test
+	void everyLegalStatusChangeReturns200() throws Exception {
+		String[][] legal = {
+				{"PENDING", "CONFIRMED"}, {"PENDING", "IGNORED"}, {"PENDING", "REVERSED"},
+				{"CONFIRMED", "REVERSED"}, {"CONFIRMED", "IGNORED"},
+				{"IGNORED", "CONFIRMED"}};
+
+		for (String[] move : legal) {
+			String user = newUser();
+			String id = transactionInStatus(user, move[0]);
+
+			changeStatus(user, id, move[1])
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value(move[1]));
+			assertThat(statusOf(user, id)).as("%s -> %s", move[0], move[1]).isEqualTo(move[1]);
+		}
+	}
+
+	/** Same status, going back to PENDING, IGNORED->REVERSED, and everything out of REVERSED. */
+	@Test
+	void everyIllegalStatusChangeReturns409AndChangesNothing() throws Exception {
+		String[][] illegal = {
+				{"PENDING", "PENDING"},
+				{"CONFIRMED", "CONFIRMED"}, {"CONFIRMED", "PENDING"},
+				{"IGNORED", "IGNORED"}, {"IGNORED", "PENDING"}, {"IGNORED", "REVERSED"},
+				{"REVERSED", "PENDING"}, {"REVERSED", "CONFIRMED"}, {"REVERSED", "IGNORED"}, {"REVERSED", "REVERSED"}};
+
+		for (String[] move : illegal) {
+			String user = newUser();
+			String id = transactionInStatus(user, move[0]);
+
+			changeStatus(user, id, move[1])
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("ILLEGAL_STATUS_TRANSITION"))
+				.andExpect(jsonPath("$.message")
+						.value("Cannot change status from " + move[0] + " to " + move[1]));
+			assertThat(statusOf(user, id)).as("%s -> %s must not change anything", move[0], move[1])
+					.isEqualTo(move[0]);
+		}
+	}
+
+	/** A transaction can go PENDING -> CONFIRMED -> IGNORED -> CONFIRMED -> REVERSED, and then it is stuck. */
+	@Test
+	void aTransactionCanTakeALongLegalPathThenGetsStuckAtReversed() throws Exception {
+		String user = newUser();
+		String id = createTransaction(user, "10");
+
+		for (String next : new String[] {"CONFIRMED", "IGNORED", "CONFIRMED", "REVERSED"}) {
+			changeStatus(user, id, next).andExpect(status().isOk());
+		}
+
+		for (String next : new String[] {"PENDING", "CONFIRMED", "IGNORED", "REVERSED"}) {
+			changeStatus(user, id, next).andExpect(status().isConflict());
+		}
+		assertThat(statusOf(user, id)).isEqualTo("REVERSED");
+	}
+
+	/** Changing status doesn't touch the other fields. */
+	@Test
+	void changingStatusLeavesOtherFieldsUnchanged() throws Exception {
+		String user = newUser();
+		String id = createTransaction(user, "12.5");
+		String before = getTransactionJson(user, id);
+
+		changeStatus(user, id, "CONFIRMED").andExpect(status().isOk());
+		String after = getTransactionJson(user, id);
+
+		for (String field : new String[] {"id", "currency", "occurredAt", "merchant", "paymentMethod",
+				"captureSource", "categoryId", "createdAt"}) {
+			assertThat((Object) JsonPath.read(after, "$." + field)).as(field)
+					.isEqualTo((Object) JsonPath.read(before, "$." + field));
+		}
+		assertThat(readAmount(after)).isEqualByComparingTo(readAmount(before));
+		assertThat((String) JsonPath.read(before, "$.status")).isEqualTo("PENDING");
+		assertThat((String) JsonPath.read(after, "$.status")).isEqualTo("CONFIRMED");
+		assertThat((String) JsonPath.read(after, "$.updatedAt"))
+				.isNotEqualTo((String) JsonPath.read(before, "$.updatedAt"));
+	}
+
+	/** A soft-deleted transaction behaves as missing. */
+	@Test
+	void cannotChangeStatusOfADeletedTransaction() throws Exception {
+		String user = newUser();
+		String id = createTransaction(user, "10");
+		mockMvc.perform(delete(BASE_URL + "/{id}", id).header(USER_HEADER, user)).andExpect(status().isNoContent());
+
+		changeStatus(user, id, "CONFIRMED").andExpect(status().isNotFound());
+	}
+
 }

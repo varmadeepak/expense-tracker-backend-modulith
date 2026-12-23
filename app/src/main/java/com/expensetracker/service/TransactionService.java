@@ -1,9 +1,13 @@
 package com.expensetracker.service;
 
+import com.expensetracker.dto.ChangeStatusRequest;
 import com.expensetracker.dto.CreateTransactionRequest;
 import com.expensetracker.dto.PageResponse;
 import com.expensetracker.dto.TransactionDto;
 import com.expensetracker.dto.UpdateTransactionRequest;
+
+import jakarta.validation.Valid;
+
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -36,5 +40,7 @@ public interface TransactionService {
 	 * @param size page size, 1 to 100
 	 */
 	PageResponse<TransactionDto> listTransactions(OffsetDateTime from, OffsetDateTime to, int page, int size);
+
+    TransactionDto updateStatus(UUID id, ChangeStatusRequest request);
 
 }

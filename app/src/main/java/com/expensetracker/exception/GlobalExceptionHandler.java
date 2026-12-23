@@ -79,11 +79,11 @@ class GlobalExceptionHandler {
 		return new ApiError("VALIDATION_FAILED", "Missing required header '" + ex.getHeaderName() + "'", List.of());
 	}
 
-	/** The request conflicts with existing data, e.g. an Idempotency-Key reused with a different request. */
+	/** The request conflicts with existing data, e.g. an Idempotency-Key reused with a different request. The exception carries its own code. */
 	@ExceptionHandler(ConflictException.class)
 	@ResponseStatus(HttpStatus.CONFLICT)
 	ApiError conflict(ConflictException ex) {
-		return new ApiError("IDEMPOTENCY_KEY_REUSED", ex.getMessage(), List.of());
+		return new ApiError(ex.getCode(), ex.getMessage(), List.of());
 	}
 
 }

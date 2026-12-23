@@ -14,6 +14,36 @@
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
+-- Categories (before transactions, because transactions point to them)
+-- ---------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS categories (
+    id          UUID         PRIMARY KEY,
+    user_id     UUID         NOT NULL,
+    name        VARCHAR(100) NOT NULL,
+    parent_id   UUID,                        -- NULL = top-level. Max 2 levels (ADR 004): a parent must be top-level
+    created_at  TIMESTAMPTZ  NOT NULL,
+    updated_at  TIMESTAMPTZ  NOT NULL,
+    deleted_at  TIMESTAMPTZ,                 -- soft delete: NULL = live
+
+    CONSTRAINT categories_parent_fk
+        FOREIGN KEY (parent_id) REFERENCES categories (id),
+    CONSTRAINT categories_name_not_blank
+        CHECK (length(btrim(name)) > 0),
+    CONSTRAINT categories_not_own_parent
+        CHECK (parent_id IS NULL OR parent_id <> id)
+);
+
+-- One live category per name per user, ignoring case ("Food" and "food" are the same).
+-- Deleted rows don't block reusing a name.
+CREATE UNIQUE INDEX IF NOT EXISTS categories_user_name_uq
+    ON categories (user_id, lower(name))
+    WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS categories_user_idx
+    ON categories (user_id);
+
+-- ---------------------------------------------------------------------
 -- Transactions
 -- ---------------------------------------------------------------------
 
@@ -30,11 +60,13 @@ CREATE TABLE IF NOT EXISTS transactions (
     idempotency_key   VARCHAR(100)   NOT NULL,    -- client-chosen, unique per user among live rows (index below)
     request_hash      VARCHAR(64)    NOT NULL,    -- SHA-256 of the create request, to tell a replay from a conflict
     status            VARCHAR(20)    NOT NULL,
-    category_id       UUID,                       -- FK to the categories table added in M3
+    category_id       UUID,                       -- optional; must be one of the owner's categories (checked in the service)
     created_at        TIMESTAMPTZ    NOT NULL,
     updated_at        TIMESTAMPTZ    NOT NULL,
     deleted_at        TIMESTAMPTZ,                -- soft delete: NULL = live, set = deleted by user
 
+    CONSTRAINT transactions_category_fk
+        FOREIGN KEY (category_id) REFERENCES categories (id),
     CONSTRAINT transactions_amount_positive
         CHECK (amount > 0),
     CONSTRAINT transactions_currency_iso

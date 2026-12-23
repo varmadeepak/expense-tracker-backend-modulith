@@ -1,6 +1,7 @@
 package com.expensetracker.controller;
 
 import com.expensetracker.dto.PageResponse;
+import com.expensetracker.dto.ChangeStatusRequest;
 import com.expensetracker.dto.CreateTransactionRequest;
 import com.expensetracker.dto.TransactionDto;
 import com.expensetracker.service.TransactionService;
@@ -44,6 +45,10 @@ class TransactionController {
 	@PutMapping("/{id}")
 	TransactionDto update(@PathVariable UUID id, @Valid @RequestBody UpdateTransactionRequest request) {
 		return transactionService.update(id, request);
+	}
+	@PutMapping("/{id}/status")
+	TransactionDto updateStatus(@PathVariable UUID id, @Valid @RequestBody ChangeStatusRequest request) {
+		return transactionService.updateStatus(id, request);
 	}
 
 	@DeleteMapping("/{id}")
