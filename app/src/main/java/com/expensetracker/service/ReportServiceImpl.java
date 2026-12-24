@@ -14,11 +14,9 @@ import com.expensetracker.repository.ReportRepository;
 import com.expensetracker.repository.StatusTotal;
 import com.expensetracker.security.CurrentUser;
 import java.math.BigDecimal;
-import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
-import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -40,8 +38,6 @@ class ReportServiceImpl implements ReportService {
 
 	/** Longest range a summary may cover. Keeps one request from scanning a user's whole history. */
 	static final Duration MAX_RANGE = Duration.ofDays(366);
-	/** ZoneId.of("UTC"), not ZoneOffset.UTC, whose id is "Z" in the response. */
-	static final ZoneId UTC = ZoneId.of("UTC");
 	static final String UNCATEGORIZED = "Uncategorized";
 
 	private final CurrentUser currentUser;
@@ -50,10 +46,9 @@ class ReportServiceImpl implements ReportService {
 
 	@Override
 	public MonthlyReportDto monthly(YearMonth month, String zone) {
-		ZoneId zoneId = parseZone(zone);
-		OffsetDateTime from = startOfMonth(month, zoneId);
-		OffsetDateTime to = startOfMonth(month.plusMonths(1), zoneId);
-		return new MonthlyReportDto(month, zoneId.getId(), from, to, currencyTotals(from, to));
+		MonthWindow window = MonthWindow.of(month, zone);
+		return new MonthlyReportDto(month, window.zone(), window.from(), window.to(),
+				currencyTotals(window.from(), window.to()));
 	}
 
 	@Override
@@ -70,11 +65,9 @@ class ReportServiceImpl implements ReportService {
 	@Override
 	public CategoryReportDto byCategory(YearMonth month, String zone) {
 		UUID userId = currentUser.currentUserId().value();
-		ZoneId zoneId = parseZone(zone);
-		OffsetDateTime from = startOfMonth(month, zoneId);
-		OffsetDateTime to = startOfMonth(month.plusMonths(1), zoneId);
+		MonthWindow window = MonthWindow.of(month, zone);
 
-		List<CategoryTotal> rows = reportRepository.confirmedTotalsByCategory(userId, from, to);
+		List<CategoryTotal> rows = reportRepository.confirmedTotalsByCategory(userId, window.from(), window.to());
 		// One query for all names (deleted categories included), not one per row.
 		Map<UUID, CategoryEntity> categories = categoryRepository.findByUserId(userId).stream()
 				.collect(Collectors.toMap(CategoryEntity::getId, Function.identity()));
@@ -84,7 +77,7 @@ class ReportServiceImpl implements ReportService {
 				.sorted(Comparator.comparing(CategoryTotalDto::currency)
 						.thenComparing(CategoryTotalDto::categoryName))
 				.toList();
-		return new CategoryReportDto(month, zoneId.getId(), from, to, result);
+		return new CategoryReportDto(month, window.zone(), window.from(), window.to(), result);
 	}
 
 	/** One entry per currency that has any CONFIRMED or PENDING row, alphabetical. */
@@ -115,23 +108,6 @@ class ReportServiceImpl implements ReportService {
 		}
 		return new CategoryTotalDto(row.getCategoryId(), category.getName(), category.getParentId(),
 				row.getCurrency(), row.getTotal(), row.getCount());
-	}
-
-	/** Midnight at the start of the month's first day, in the caller's zone (not UTC converted afterwards). */
-	private static OffsetDateTime startOfMonth(YearMonth month, ZoneId zone) {
-		return month.atDay(1).atStartOfDay(zone).toOffsetDateTime();
-	}
-
-	private static ZoneId parseZone(String zone) {
-		if (zone == null || zone.isBlank()) {
-			return UTC;
-		}
-		try {
-			return ZoneId.of(zone.strip());
-		}
-		catch (DateTimeException e) {
-			throw new ValidationFailedException("Unknown time zone '" + zone + "'");
-		}
 	}
 
 }

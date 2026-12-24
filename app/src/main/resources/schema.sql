@@ -88,3 +88,37 @@ CREATE UNIQUE INDEX IF NOT EXISTS transactions_user_idempotency_key_uq
 -- Most queries are "my transactions in a date range".
 CREATE INDEX IF NOT EXISTS transactions_user_occurred_at_idx
     ON transactions (user_id, occurred_at);
+
+-- ---------------------------------------------------------------------
+-- Budgets (M5, ADR 006). Two tables on purpose: the overall limit and the per-category limit.
+-- One monthly limit per currency; the same limit applies to every month. Hard delete (it is
+-- configuration, not ledger data), so a plain unique constraint is enough.
+-- ---------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS user_budgets (
+    id            UUID           PRIMARY KEY,
+    user_id       UUID           NOT NULL,
+    currency      VARCHAR(3)     NOT NULL,
+    limit_amount  NUMERIC(19, 4) NOT NULL,
+    created_at    TIMESTAMPTZ    NOT NULL,
+    updated_at    TIMESTAMPTZ    NOT NULL,
+
+    CONSTRAINT user_budgets_user_currency_uq UNIQUE (user_id, currency),
+    CONSTRAINT user_budgets_limit_positive CHECK (limit_amount > 0),
+    CONSTRAINT user_budgets_currency_iso CHECK (currency ~ '^[A-Z]{3}$')
+);
+
+CREATE TABLE IF NOT EXISTS category_budgets (
+    id            UUID           PRIMARY KEY,
+    user_id       UUID           NOT NULL,
+    category_id   UUID           NOT NULL,
+    currency      VARCHAR(3)     NOT NULL,
+    limit_amount  NUMERIC(19, 4) NOT NULL,
+    created_at    TIMESTAMPTZ    NOT NULL,
+    updated_at    TIMESTAMPTZ    NOT NULL,
+
+    CONSTRAINT category_budgets_category_fk FOREIGN KEY (category_id) REFERENCES categories (id),
+    CONSTRAINT category_budgets_user_category_currency_uq UNIQUE (user_id, category_id, currency),
+    CONSTRAINT category_budgets_limit_positive CHECK (limit_amount > 0),
+    CONSTRAINT category_budgets_currency_iso CHECK (currency ~ '^[A-Z]{3}$')
+);
